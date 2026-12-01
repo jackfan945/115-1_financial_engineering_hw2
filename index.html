@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>59范｜選擇權二元樹評價</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f6f2;color:#1e332e;font:15px "DM Sans",system-ui,sans-serif}main{max-width:1220px;margin:auto;padding:32px 4vw}header{display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #bccbc1;padding-bottom:16px;color:#31564c}header b{letter-spacing:.12em}h1{font-size:clamp(28px,4vw,46px);margin:28px 0 22px;letter-spacing:-.04em}h2{font-size:19px;margin:0 0 15px}section,form{background:#fff;border:1px solid #d4ded6;border-radius:12px;padding:20px;min-width:0}.layout{display:grid;grid-template-columns:290px minmax(0,1fr);gap:18px;align-items:start}.output{display:grid;gap:14px;min-width:0}.fields{display:grid;grid-template-columns:1fr 1fr;gap:16px 12px}label{font-size:13px;font-weight:600}input,select,button{font:inherit}input,select{width:100%;margin-top:6px;padding:9px 7px;border:1px solid #afbeb4;border-radius:5px;background:white;color:#223f34}button{cursor:pointer;border-radius:6px;padding:11px;font-weight:650;width:100%;border:1px solid #22604c;background:#22604c;color:white}button:hover{filter:brightness(.92)}button+button{margin-top:8px;background:white;color:#22604c}.actions{margin-top:20px}.metric{background:#164b3c;color:white;border:0;padding:19px 24px}.metric output{display:block;font:500 clamp(32px,4vw,52px)/1.15 ui-monospace,monospace;letter-spacing:-.05em;margin-top:6px}.scroll{overflow:auto;max-height:400px}.scroll:empty:after{content:"尚未顯示樹狀資料";color:#65796d;font-size:14px}table{border-collapse:separate;border-spacing:0;min-width:100%;font:13px ui-monospace,monospace;font-variant-numeric:tabular-nums}td,th{padding:8px;text-align:right;white-space:nowrap;border-bottom:1px solid #e1e9e3}thead th{position:sticky;top:0;background:#eaf1eb;color:#3c5b4b;font-weight:600}td:first-child{font-weight:bold;color:#166246}#status{margin:12px 0 0;font-size:13px;color:#775024}#status:empty{display:none}small{color:#53685c;font-weight:400}@media(max-width:760px){.layout{grid-template-columns:minmax(0,1fr)}main{padding:18px 14px}}
+</style>
+<main><header><b>CRR　/　選擇權評價</b><strong>59范</strong></header><h1>選擇權二元樹評價</h1><div class="layout"><form id="params"><h2>模型參數</h2><div class="fields">
+<label>現貨價格 S₀<input name="spot" type="number" step="any" value="70" required></label>
+<label>履約價 K<input name="strike" type="number" step="any" value="80" required></label>
+<label>到期時間 T（年）<input name="years" type="number" step="any" value="1" required></label>
+<label>期數 n <small>（1–100）</small><input name="steps" type="number" min="1" max="100" value="5" required></label>
+<label>年利率 r <small>（小數）</small><input name="rate" type="number" step="any" value="0.02" required></label>
+<label>年波動率 σ <small>（小數）</small><input name="vol" type="number" step="any" value="0.2" required></label>
+<label>選擇權類型<select name="kind"><option value="P">賣權 P</option><option value="C">買權 C</option></select></label>
+<label>履約方式<select name="style"><option value="A">美式 A</option><option value="E">歐式 E</option></select></label>
+</div><div class="actions"><button type="submit">▦　計算選擇權</button><button type="button" onclick="ClearTree()">⌫　清除樹</button></div><p id="status" role="status"></p></form>
+<div class="output"><section class="metric">選擇權價值<output id="price" aria-live="polite"></output></section><section><h2>標的價格樹</h2><div class="scroll" id="stocks"></div></section><section><h2>選擇權價值樹</h2><div class="scroll" id="options"></div></section></div></div></main>
+<script>
+'use strict';
+const el=id=>document.getElementById(id);
+const form=el('params');
+const fmt=new Intl.NumberFormat('en-US',{maximumFractionDigits:5,useGrouping:false});
+function ClearTree(){
+  el('stocks').replaceChildren();
+  el('options').replaceChildren();
+  el('status').textContent='已清除兩棵樹，保留上次計算的價值。';
+}
+function renderTree(target,columns,title){
+  const table=document.createElement('table');
+  table.setAttribute('aria-label',title);
+  const header=table.createTHead().insertRow();
+  columns.forEach((_,t)=>{
+    const th=document.createElement('th');
+    th.scope='col'; th.textContent='第 '+t+' 期'; header.append(th);
+  });
+  const body=table.createTBody();
+  for(let j=0;j<columns.length;j++){
+    const row=body.insertRow();
+    for(const column of columns){
+      const cell=row.insertCell();
+      if(j<column.length) cell.textContent=fmt.format(column[j]);
+    }
+  }
+  el(target).replaceChildren(table);
+}
+function CRRTree(){
+  const fields=form.elements;
+  const [spot,k,T,n,r,vol]=['spot','strike','years','steps','rate','vol'].map(key=>fields.namedItem(key).valueAsNumber);
+  function fail(message){
+    ClearTree(); el('price').textContent='—'; el('status').textContent=message;
+  }
+  if(!(spot>0 && k>=0 && T>0 && vol>0 && Number.isFinite(r) && Number.isInteger(n) && n>=1 && n<=100)){
+    return fail('請確認現貨價格、到期時間及波動率大於零，履約價至少為零，期數為 1 至 100 的整數。');
+  }
+  const dt=T/n, jump=vol*Math.sqrt(dt);
+  const u=Math.exp(jump), d=1/u, discount=Math.exp(-r*dt);
+  const p=(Math.exp(r*dt)-d)/(u-d);
+  if(!Number.isFinite(p)||p<0||p>1) return fail('風險中立機率無效，請調整利率、波動率或增加期數後再計算。');
+  const call=fields.namedItem('kind').value==='C';
+  const american=fields.namedItem('style').value==='A';
+  const payoff=s=>Math.max(0,call?s-k:k-s);
+  const stocks=Array.from({length:n+1},(_,t)=>Array.from({length:t+1},(_,j)=>spot*Math.exp((t-2*j)*jump)));
+  const options=Array(n+1);
+  options[n]=stocks[n].map(payoff);
+  for(let t=n-1;t>=0;t--){
+    options[t]=stocks[t].map((s,j)=>{
+      const continuation=discount*(p*options[t+1][j]+(1-p)*options[t+1][j+1]);
+      return american?Math.max(payoff(s),continuation):continuation;
+    });
+  }
+  if([...stocks,...options].some(col=>col.some(x=>!Number.isFinite(x)))) return fail('數值超出可計算範圍，請調整參數。');
+  renderTree('stocks',stocks,'標的價格樹');
+  renderTree('options',options.slice(0,n),'選擇權價值樹');
+  el('price').textContent=options[0][0].toFixed(5);
+  el('status').textContent='';
+}
+form.addEventListener('submit',event=>{event.preventDefault();CRRTree();});
+form.addEventListener('input',()=>{el('status').textContent='參數已變更，請按「計算選擇權」更新結果。';});
+CRRTree();
+</script></html>
